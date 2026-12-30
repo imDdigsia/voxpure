@@ -10,3 +10,4 @@ pub mod devices;
 pub mod selftest;
 pub mod render;
 pub mod engine;
+pub mod ui;

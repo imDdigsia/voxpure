@@ -3,7 +3,7 @@
 use crate::calibrate::Calibration;
 use crate::dsp::{
     chain_params, hp_filter_hz, nr_to_atten_lim_db, Biquad, BiquadCoeffs, GainRamp, PostChain,
-    VoiceParams, HOP, POST_CEILING_DB,
+    VoiceParams, HOP,
 };
 use crate::model::Denoiser;
 
@@ -100,7 +100,7 @@ impl Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::{db_to_lin, PresetId};
+    use crate::dsp::{db_to_lin, POST_CEILING_DB, PresetId};
     use std::f32::consts::TAU;
 
     fn noisy_speech_hop(hop_index: usize) -> [f32; HOP] {

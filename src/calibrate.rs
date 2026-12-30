@@ -1,6 +1,6 @@
 //! 1.5 s room calibration: noise floor, speech level, pre-gain, expander threshold.
 
-use crate::dsp::{lin_to_db, SR};
+use crate::dsp::lin_to_db;
 
 pub const CAL_BLOCK: usize = 480;
 pub const CAL_BLOCKS: usize = 150; // 1.5 s at 48 kHz

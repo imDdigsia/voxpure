@@ -158,7 +158,7 @@ fn write_wav_16(path: &Path, samples: &[f32]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::{db_to_lin, PresetId, POST_CEILING_DB, SR_F};
+    use crate::dsp::{db_to_lin, PresetId, POST_CEILING_DB};
     use crate::selftest::synthetic_mic_signal;
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {

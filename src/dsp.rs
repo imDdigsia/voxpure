@@ -199,6 +199,181 @@ impl GainRamp {
     }
 }
 
+fn rms_db(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return -180.0;
+    }
+    let sum: f32 = samples.iter().map(|x| x * x).sum();
+    lin_to_db((sum / samples.len() as f32).sqrt())
+}
+
+/// Static compressor gain (dB, <= 0) with a soft knee.
+pub fn static_gain_db(level_db: f32, threshold_db: f32, ratio: f32, knee_db: f32) -> f32 {
+    let over = level_db - threshold_db;
+    let slope = 1.0 - 1.0 / ratio.max(1.0);
+    if knee_db <= 0.0 {
+        if over > 0.0 { -over * slope } else { 0.0 }
+    } else if over <= -knee_db * 0.5 {
+        0.0
+    } else if over >= knee_db * 0.5 {
+        -over * slope
+    } else {
+        let x = over + knee_db * 0.5;
+        -slope * x * x / (2.0 * knee_db)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CompParams {
+    pub threshold_db: f32,
+    pub ratio: f32,
+    pub knee_db: f32,
+    pub attack_ms: f32,
+    pub release_ms: f32,
+    pub makeup_db: f32,
+    /// Slider amount 0..1; scales both gain reduction and makeup.
+    pub amount: f32,
+}
+
+impl Default for CompParams {
+    fn default() -> Self {
+        Self {
+            threshold_db: -20.0,
+            ratio: 3.0,
+            knee_db: 4.0,
+            attack_ms: 10.0,
+            release_ms: 120.0,
+            makeup_db: 0.0,
+            amount: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Compressor {
+    params: CompParams,
+    env: f32,
+    att_coef: f32,
+    rel_coef: f32,
+}
+
+impl Compressor {
+    pub fn new(params: CompParams) -> Self {
+        let mut c = Self { params, env: 0.0, att_coef: 0.0, rel_coef: 0.0 };
+        c.update_coeffs();
+        c
+    }
+
+    pub fn set_params(&mut self, params: CompParams) {
+        self.params = params;
+        self.update_coeffs();
+    }
+
+    fn update_coeffs(&mut self) {
+        self.att_coef = one_pole_coeff(self.params.attack_ms);
+        self.rel_coef = one_pole_coeff(self.params.release_ms);
+    }
+
+    #[inline]
+    pub fn process(&mut self, x: f32) -> f32 {
+        let peak = x.abs();
+        let c = if peak > self.env { self.att_coef } else { self.rel_coef };
+        self.env = c * self.env + (1.0 - c) * peak;
+        let level_db = lin_to_db(self.env);
+        let gr_db = static_gain_db(level_db, self.params.threshold_db, self.params.ratio, self.params.knee_db);
+        let amount = self.params.amount.clamp(0.0, 1.0);
+        x * db_to_lin(gr_db * amount + self.params.makeup_db * amount)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExpanderParams {
+    pub threshold_db: f32,
+    pub ratio: f32,
+    pub range_db: f32,
+    pub attack_ms: f32,
+    pub release_ms: f32,
+    pub hold_ms: f32,
+}
+
+impl Default for ExpanderParams {
+    fn default() -> Self {
+        Self {
+            threshold_db: -55.0,
+            ratio: 2.0,
+            range_db: 12.0,
+            attack_ms: 5.0,
+            release_ms: 120.0,
+            hold_ms: 120.0,
+        }
+    }
+}
+
+/// Downward-expander gain (dB) for a given level. Never below `-range_db`.
+pub fn expander_static_gain_db(level_db: f32, p: &ExpanderParams) -> f32 {
+    if level_db >= p.threshold_db {
+        0.0
+    } else {
+        ((level_db - p.threshold_db) * (p.ratio - 1.0)).max(-p.range_db)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Expander {
+    params: ExpanderParams,
+    env: f32,
+    gain_db: f32,
+    hold_left: usize,
+    env_coef: f32,
+    att_coef: f32,
+    rel_coef: f32,
+    hold_samples: usize,
+}
+
+impl Expander {
+    pub fn new(params: ExpanderParams) -> Self {
+        let mut e = Self {
+            params,
+            env: 0.0,
+            gain_db: 0.0,
+            hold_left: 0,
+            env_coef: one_pole_coeff(1.0),
+            att_coef: 0.0,
+            rel_coef: 0.0,
+            hold_samples: 0,
+        };
+        e.update_coeffs();
+        e
+    }
+
+    pub fn set_params(&mut self, params: ExpanderParams) {
+        self.params = params;
+        self.update_coeffs();
+    }
+
+    fn update_coeffs(&mut self) {
+        self.att_coef = one_pole_coeff(self.params.attack_ms);
+        self.rel_coef = one_pole_coeff(self.params.release_ms);
+        self.hold_samples = (self.params.hold_ms.max(0.0) * 0.001 * SR_F).round() as usize;
+    }
+
+    #[inline]
+    pub fn process(&mut self, x: f32) -> f32 {
+        let peak = x.abs();
+        self.env = self.env_coef * self.env + (1.0 - self.env_coef) * peak;
+        let target = expander_static_gain_db(lin_to_db(self.env), &self.params);
+        if target < self.gain_db {
+            self.gain_db += (1.0 - self.att_coef) * (target - self.gain_db);
+            self.hold_left = self.hold_samples;
+        } else if self.hold_left > 0 {
+            self.hold_left -= 1;
+        } else {
+            self.gain_db += (1.0 - self.rel_coef) * (target - self.gain_db);
+        }
+        x * db_to_lin(self.gain_db)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,5 +438,87 @@ mod tests {
         }
         assert_near(lin_to_db(last), 6.0, 0.02);
         assert_near(lin_to_db(g.process(1.0)), 6.0, 0.001);
+    }
+    #[test]
+    fn compressor_static_curve_has_soft_knee() {
+        assert_eq!(static_gain_db(-30.0, -20.0, 4.0, 6.0), 0.0);
+        assert_near(static_gain_db(-17.0, -20.0, 4.0, 6.0), -2.25, 0.001);
+        assert_near(static_gain_db(-10.0, -20.0, 4.0, 6.0), -7.5, 0.001);
+        assert!(static_gain_db(-21.0, -20.0, 4.0, 6.0) < 0.0);
+        assert_eq!(static_gain_db(-25.0, -20.0, 4.0, 6.0), 0.0);
+        // soft knee starts at threshold - knee/2, so reduction at threshold is half-slope
+        assert_near(static_gain_db(-20.0, -20.0, 4.0, 6.0), -0.5625, 0.001);
+    }
+
+    #[test]
+    fn compressor_reduces_loud_sine_and_amount_zero_is_unity() {
+        let mut c = Compressor::new(CompParams {
+            threshold_db: -20.0,
+            ratio: 4.0,
+            knee_db: 4.0,
+            attack_ms: 1.0,
+            release_ms: 50.0,
+            makeup_db: 0.0,
+            amount: 1.0,
+        });
+        let amp = 0.5f32; // peak -6.02 dBFS, above threshold + knee/2 -> hard region
+        let mut out = Vec::new();
+        for i in 0..48_000 {
+            let x = amp * (std::f32::consts::TAU * 1000.0 * i as f32 / SR_F).sin();
+            out.push(c.process(x));
+        }
+        let tail = &out[24_000..];
+        let out_rms_db = rms_db(tail);
+        let expected_gr = static_gain_db(lin_to_db(amp), -20.0, 4.0, 4.0);
+        let expected = lin_to_db(amp / std::f32::consts::SQRT_2) + expected_gr;
+        assert_near(out_rms_db, expected, 0.8);
+
+        let mut unity = Compressor::new(CompParams { amount: 0.0, ..Default::default() });
+        for i in 0..1000 {
+            let x = 0.7 * (i as f32 * 0.1).sin();
+            assert_near(unity.process(x), x, 1e-6);
+        }
+    }
+
+    #[test]
+    fn expander_static_curve_is_bounded_by_range() {
+        let p = ExpanderParams { threshold_db: -50.0, ratio: 2.0, range_db: 12.0, ..Default::default() };
+        assert_eq!(expander_static_gain_db(-40.0, &p), 0.0);
+        assert_eq!(expander_static_gain_db(-50.0, &p), 0.0);
+        assert_near(expander_static_gain_db(-56.0, &p), -6.0, 1e-4);
+        assert_near(expander_static_gain_db(-70.0, &p), -12.0, 1e-4);
+    }
+
+    #[test]
+    fn expander_attenuates_noise_floor_without_muting_and_releases_on_voice() {
+        let p = ExpanderParams {
+            threshold_db: -50.0,
+            ratio: 2.0,
+            range_db: 12.0,
+            attack_ms: 5.0,
+            release_ms: 120.0,
+            hold_ms: 120.0,
+        };
+        let mut e = Expander::new(p);
+        let quiet_amp = db_to_lin(-70.0);
+        let mut quiet_out = Vec::new();
+        for i in 0..48_000 {
+            let x = quiet_amp * (std::f32::consts::TAU * 1000.0 * i as f32 / SR_F).sin();
+            quiet_out.push(e.process(x));
+        }
+        let quiet_in_db = lin_to_db(quiet_amp / std::f32::consts::SQRT_2);
+        let quiet_out_db = rms_db(&quiet_out[24_000..]);
+        assert_near(quiet_out_db - quiet_in_db, -12.0, 0.8);
+        assert!(quiet_out[24_000..].iter().all(|x| x.abs() > 0.0), "expander must not mute");
+
+        let loud_amp = 0.1f32;
+        let mut loud_out = Vec::new();
+        for i in 0..48_000 {
+            let x = loud_amp * (std::f32::consts::TAU * 1000.0 * i as f32 / SR_F).sin();
+            loud_out.push(e.process(x));
+        }
+        let loud_in_db = lin_to_db(loud_amp / std::f32::consts::SQRT_2);
+        let loud_out_db = rms_db(&loud_out[36_000..]);
+        assert_near(loud_out_db - loud_in_db, 0.0, 0.4);
     }
 }

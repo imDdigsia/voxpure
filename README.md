@@ -157,7 +157,7 @@ Play the A/B file with headphones and compare left vs right, or play input then 
 
 ## License
 
-VoxPure is released under the MIT License (see `LICENSE`).
+VoxPure is released under the MIT License (see `LICENSE`; embedded-component notices are in `NOTICE`).
 
 ### Acknowledgements
 

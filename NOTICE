@@ -1,0 +1,31 @@
+VoxPure notices
+===============
+
+Embedded DeepFilterNet 3 model and libDF inference code
+---------------------------------------------------------
+Source: https://github.com/Rikorose/DeepFilterNet
+Copyright (c) 2021 Hendrik Schröter and DeepFilterNet contributors
+License: MIT License or Apache License, Version 2.0 (at your option)
+
+Upstream license texts:
+  https://github.com/Rikorose/DeepFilterNet/blob/main/LICENSE-MIT
+  https://github.com/Rikorose/DeepFilterNet/blob/main/LICENSE-APACHE
+
+The DeepFilterNet 3 ONNX model files (enc.onnx, erb_dec.onnx, df_dec.onnx,
+config.ini) are embedded in voxpure.exe via the deep_filter crate's
+"default-model" feature at the git revision pinned in Cargo.toml. The model
+is loaded from the embedded bytes at runtime; no model files are downloaded.
+
+Third-party Rust crates
+-----------------------
+VoxPure depends on open-source Rust crates (cpal, eframe/egui, tract via
+deep_filter, rubato, rtrb, hound, serde, ndarray), each distributed under its
+own MIT / Apache-2.0 / BSD license terms. See Cargo.toml and the respective
+crates.io project pages.
+
+VB-Audio Virtual Cable
+----------------------
+VB-Audio Virtual Cable is a separate third-party product by VB-Audio
+Software. It is not bundled with VoxPure and is governed by its own license
+terms (free for personal use; registration requested). VoxPure is not
+affiliated with VB-Audio.

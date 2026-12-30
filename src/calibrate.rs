@@ -85,7 +85,7 @@ pub fn calibration_percentile(values: &[f32], q: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::db_to_lin;
+    use crate::dsp::{db_to_lin, SR};
 
     fn blocks(noise_db: f32, noise_peak_db: f32, speech_db: f32, speech_peak_db: f32) -> Vec<CalBlock> {
         let mut v = Vec::new();

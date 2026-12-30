@@ -1291,7 +1291,15 @@ impl App for VoxPureApp {
             self.dirty = true;
         }
         self.maybe_save();
-        ui.ctx().request_repaint_after(Duration::from_millis(16));
+        // Adaptive repaint: full-rate redraws every frame are the main idle CPU
+        // cost (egui retessellates the whole window). Keep animation smooth
+        // while running or touring, and idle gently otherwise.
+        let interval = if self.tour_step.is_some() || self.engine.is_some() {
+            Duration::from_millis(33)
+        } else {
+            Duration::from_millis(100)
+        };
+        ui.ctx().request_repaint_after(interval);
     }
 }
 

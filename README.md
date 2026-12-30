@@ -10,7 +10,7 @@ VoxPure turns a noisy microphone into clean voice audio in real time on Windows.
 - **Five presets** plus live sliders: Noise Reduction, Clarity, Warmth, Compression, Output Gain.
 - **Live editing** while running: presets, sliders and Bypass apply without stopping audio.
 - **Optional monitoring** on a second output device (for example, feed a virtual cable while listening on headphones).
-- **Virtual microphone helper**: detects VB-Audio Virtual Cable, shows setup hints and can open the download page.
+- **Virtual microphone helper**: detects VB-Audio Virtual Cable, shows setup hints, can open the download page, and offers one-click virtual-microphone setup.
 - **Offline renderer** (`--render`) and **headless self-test** (`--selftest`) in the same executable.
 - **Local and private**: audio never leaves the machine. Settings live in `%APPDATA%\VoxPure\settings.json`.
 
@@ -27,6 +27,7 @@ VoxPure turns a noisy microphone into clean voice audio in real time on Windows.
 2. **Microphone (input)**: select your real microphone.
 3. **Output**: choose where the processed voice should go.
    - For a **virtual microphone**: select `CABLE Input (VB-Audio Virtual Cable)`. Then select `CABLE Output (VB-Audio Virtual Cable)` as the microphone inside the other application.
+   - Or click **Use as virtual microphone (one-click VB-Cable setup)** at the bottom of the window: VoxPure selects your real microphone and `CABLE Input`, and sets `CABLE Output` as the Windows default recording device (console, multimedia and communications roles), so call apps set to "Default" microphone just work. Stop processing before using the button.
    - To simply **listen through speakers/headphones** with no virtual cable: select those speakers/headphones.
 4. Optional: enable **Monitor** and pick headphones to hear the processed voice on a second device while the main Output feeds the virtual cable. Use headphones to avoid feedback. If Monitor is left off, the main Output already plays the processed voice.
 5. Click **Start** and stay quiet for about 1.5 seconds while VoxPure measures the room. The state moves from `Calibrating room...` to `Running`.

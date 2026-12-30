@@ -70,6 +70,28 @@ pub fn resolve_id(
     devices.first().map(|d| d.id.clone())
 }
 
+/// True for virtual-cable endpoint names (either direction).
+pub fn is_cable_name(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("cable")
+}
+
+/// Preferred real microphone for virtual-mic setups: the system default unless
+/// it is a virtual-cable endpoint, else the first non-cable input.
+pub fn preferred_microphone(lists: &DeviceLists) -> Option<String> {
+    if let Some(def) = lists.default_input.as_deref() {
+        if let Some(d) = lists.inputs.iter().find(|d| d.id == def) {
+            if !is_cable_name(&d.name) {
+                return Some(def.to_string());
+            }
+        }
+    }
+    lists
+        .inputs
+        .iter()
+        .find(|d| !is_cable_name(&d.name))
+        .map(|d| d.id.clone())
+}
+
 /// Human-readable listing for `--list-devices`.
 pub fn format_device_lists(lists: &DeviceLists) -> String {
     let mut s = String::new();
@@ -143,5 +165,34 @@ mod tests {
         let text = format_device_lists(&DeviceLists::default());
         assert_eq!(text.matches("(none found)").count(), 2);
         assert!(text.contains("Hint:"));
+    }
+
+    #[test]
+    fn preferred_microphone_skips_cable_endpoints() {
+        let cable_first = DeviceLists {
+            inputs: vec![
+                choice("cable-out", "CABLE Output (VB-Audio Virtual Cable)"),
+                choice("mic", "Internal Microphone (Conexant ISST Audio)"),
+                choice("bt", "Headset (QCY T13 X)"),
+            ],
+            outputs: Vec::new(),
+            default_input: Some("cable-out".into()),
+            default_output: None,
+        };
+        assert_eq!(preferred_microphone(&cable_first).as_deref(), Some("mic"));
+
+        let mut real_default = cable_first.clone();
+        real_default.default_input = Some("bt".into());
+        assert_eq!(preferred_microphone(&real_default).as_deref(), Some("bt"));
+
+        let only_cable = DeviceLists {
+            inputs: vec![choice("cable-out", "CABLE Output (VB-Audio Virtual Cable)")],
+            outputs: Vec::new(),
+            default_input: Some("cable-out".into()),
+            default_output: None,
+        };
+        assert_eq!(preferred_microphone(&only_cable), None);
+        assert!(is_cable_name("CABLE In 16ch (VB-Audio Virtual Cable)"));
+        assert!(!is_cable_name("Internal Microphone"));
     }
 }

@@ -13,7 +13,7 @@ use crate::devices::{self, DeviceChoice};
 use crate::dsp::{PresetId, VoiceParams};
 use crate::engine::{load_f32, Engine, EngineConfig, EngineState, Shared};
 use crate::settings::{default_path, Settings};
-use crate::virtual_mic::{self, find_vb_cable_output, VB_CABLE_URL};
+use crate::virtual_mic::{self, find_vb_cable_capture, find_vb_cable_output, VB_CABLE_URL};
 
 const WINDOW_WIDTH: f32 = 760.0;
 const WINDOW_HEIGHT: f32 = 800.0;
@@ -52,6 +52,7 @@ pub struct VoxPureApp {
     dirty: bool,
     last_save: Instant,
     error_message: Option<String>,
+    notice_message: Option<String>,
 }
 
 impl VoxPureApp {
@@ -84,6 +85,7 @@ impl VoxPureApp {
             dirty: false,
             last_save: Instant::now(),
             error_message: None,
+            notice_message: None,
         };
         if app.device_error.is_none() {
             app.normalize_selected_devices();
@@ -515,6 +517,55 @@ impl VoxPureApp {
         }
     }
 
+    /// One-click virtual-microphone setup: real mic in, CABLE Input out, and
+    /// CABLE Output as the Windows default recording device.
+    fn apply_virtual_mic_setup(&mut self) {
+        self.error_message = None;
+        self.notice_message = None;
+        let mut problems: Vec<String> = Vec::new();
+
+        match devices::preferred_microphone(&self.devices) {
+            Some(id) => self.settings.input_device = Some(id),
+            None => problems.push("no real microphone input device was found".to_string()),
+        }
+
+        let out_names: Vec<String> =
+            self.devices.outputs.iter().map(|d| d.name.clone()).collect();
+        match find_vb_cable_output(&out_names) {
+            Some(idx) => {
+                self.settings.output_device = Some(self.devices.outputs[idx].id.clone())
+            }
+            None => problems.push("no CABLE Input output device was found".to_string()),
+        }
+
+        let in_names: Vec<String> =
+            self.devices.inputs.iter().map(|d| d.name.clone()).collect();
+        match find_vb_cable_capture(&in_names) {
+            Some(idx) => {
+                let id = self.devices.inputs[idx].id.clone();
+                if let Err(e) = virtual_mic::set_default_recording_device(&id) {
+                    problems.push(format!(
+                        "could not set the Windows default recording device: {e}"
+                    ));
+                }
+            }
+            None => problems.push("no CABLE Output recording device was found".to_string()),
+        }
+
+        self.dirty = true;
+        if problems.is_empty() {
+            self.notice_message = Some(
+                "Virtual microphone ready: VoxPure input/output are set, and CABLE Output is now the Windows default recording device. In Discord, Zoom or OBS choose 'CABLE Output' (or Default) as the microphone, then press Start here."
+                    .to_string(),
+            );
+        } else {
+            self.error_message = Some(format!(
+                "Virtual microphone setup incomplete: {}",
+                problems.join("; ")
+            ));
+        }
+    }
+
     fn vb_cable_section(&mut self, ui: &mut egui::Ui) {
         let names: Vec<String> = self
             .devices
@@ -530,6 +581,22 @@ impl VoxPureApp {
             ui.small(
                 "To use VoxPure as a virtual microphone: set Output above to 'CABLE Input (VB-Audio Virtual Cable)', then select 'CABLE Output (VB-Audio Virtual Cable)' as the microphone in your call or recording app.",
             );
+            let running = self.engine.is_some();
+            let mut setup_clicked = false;
+            ui.add_enabled_ui(!running, |ui| {
+                if ui
+                    .button("Use as virtual microphone (one-click VB-Cable setup)")
+                    .clicked()
+                {
+                    setup_clicked = true;
+                }
+            });
+            if running {
+                ui.small("Stop processing to change the audio device setup.");
+            }
+            if setup_clicked {
+                self.apply_virtual_mic_setup();
+            }
         } else {
             ui.label(
                 "Virtual microphone: install VB-Audio Virtual Cable, then set Output to 'CABLE Input'.",
@@ -539,6 +606,9 @@ impl VoxPureApp {
                     self.error_message = Some(e);
                 }
             }
+        }
+        if let Some(notice) = self.notice_message.clone() {
+            ui.colored_label(Color32::from_rgb(120, 220, 140), notice);
         }
     }
 }

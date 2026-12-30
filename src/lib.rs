@@ -6,3 +6,5 @@ pub mod resample;
 pub mod pipeline;
 pub mod settings;
 pub mod virtual_mic;
+pub mod devices;
+pub mod selftest;

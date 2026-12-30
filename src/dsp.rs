@@ -374,6 +374,155 @@ impl Expander {
     }
 }
 
+pub const POST_CEILING_DB: f32 = -1.0;
+pub const LIMITER_LOOKAHEAD_MS: f32 = 1.5;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeEsserParams {
+    /// Sidechain threshold on the high band (dBFS peak).
+    pub threshold_db: f32,
+    /// Maximum reduction at amount = 1 (dB).
+    pub max_reduction_db: f32,
+    pub attack_ms: f32,
+    pub release_ms: f32,
+    /// 0..1; scales maximum reduction.
+    pub amount: f32,
+}
+
+impl Default for DeEsserParams {
+    fn default() -> Self {
+        Self { threshold_db: -28.0, max_reduction_db: 6.0, attack_ms: 1.0, release_ms: 40.0, amount: 0.5 }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DeEsser {
+    params: DeEsserParams,
+    lp1: Biquad,
+    lp2: Biquad,
+    hp1: Biquad,
+    hp2: Biquad,
+    env: f32,
+    att_coef: f32,
+    rel_coef: f32,
+}
+
+impl DeEsser {
+    pub fn new(params: DeEsserParams) -> Self {
+        let c = BiquadCoeffs::lowpass(5500.0, 0.7071);
+        let c_hp = BiquadCoeffs::highpass(5500.0, 0.7071);
+        let mut d = Self {
+            params,
+            lp1: Biquad::new(c),
+            lp2: Biquad::new(c),
+            hp1: Biquad::new(c_hp),
+            hp2: Biquad::new(c_hp),
+            env: 0.0,
+            att_coef: 0.0,
+            rel_coef: 0.0,
+        };
+        d.update_coeffs();
+        d
+    }
+
+    pub fn set_params(&mut self, params: DeEsserParams) {
+        self.params = params;
+        self.update_coeffs();
+    }
+
+    fn update_coeffs(&mut self) {
+        self.att_coef = one_pole_coeff(self.params.attack_ms);
+        self.rel_coef = one_pole_coeff(self.params.release_ms);
+    }
+
+    #[inline]
+    pub fn process(&mut self, x: f32) -> f32 {
+        // Complementary split: low = 4th-order Linkwitz-Riley lowpass, high = x - low.
+        let low = self.lp2.process(self.lp1.process(x));
+        let high = x - low;
+        // Sidechain from a true high-pass branch: the x-low residual contains
+        // phase-shift energy at mid frequencies that must not trigger reduction.
+        let side = self.hp2.process(self.hp1.process(x));
+        let peak = side.abs();
+        let c = if peak > self.env { self.att_coef } else { self.rel_coef };
+        self.env = c * self.env + (1.0 - c) * peak;
+        let env_db = lin_to_db(self.env);
+        let amount = self.params.amount.clamp(0.0, 1.0);
+        let max_red = self.params.max_reduction_db * amount;
+        let reduction_db = (env_db - self.params.threshold_db).max(0.0).min(max_red);
+        low + high * db_to_lin(-reduction_db)
+    }
+}
+
+/// Lookahead peak limiter: hard gain drop is applied L samples before the peak
+/// reaches the output; release is a 50 ms one-pole toward the window target.
+/// Invariant: output = delayed_x * gain, gain <= min(req in last L+1 samples).
+#[derive(Clone, Debug)]
+pub struct Limiter {
+    ceiling: f32,
+    delay: Vec<f32>,
+    pos: usize,
+    lookahead: usize,
+    req_hist: Vec<f32>,
+    req_pos: usize,
+    gain: f32,
+    release_coef: f32,
+}
+
+impl Limiter {
+    pub fn new(ceiling_db: f32) -> Self {
+        let ceiling = db_to_lin(ceiling_db);
+        let lookahead = (LIMITER_LOOKAHEAD_MS * 0.001 * SR_F).round() as usize;
+        Self {
+            ceiling,
+            delay: vec![0.0; lookahead.max(1)],
+            pos: 0,
+            lookahead,
+            req_hist: vec![1.0; lookahead + 1],
+            req_pos: 0,
+            gain: 1.0,
+            release_coef: one_pole_coeff(50.0),
+        }
+    }
+
+    pub fn latency_samples(&self) -> usize {
+        self.lookahead
+    }
+
+    #[inline]
+    pub fn process(&mut self, x: f32) -> f32 {
+        let delayed = if self.lookahead == 0 {
+            x
+        } else {
+            let d = self.delay[self.pos];
+            self.delay[self.pos] = x;
+            self.pos += 1;
+            if self.pos >= self.lookahead {
+                self.pos = 0;
+            }
+            d
+        };
+        let req = if x.abs() > self.ceiling { self.ceiling / x.abs() } else { 1.0 };
+        self.req_hist[self.req_pos] = req;
+        self.req_pos += 1;
+        if self.req_pos >= self.req_hist.len() {
+            self.req_pos = 0;
+        }
+        let mut target = 1.0f32;
+        for &r in &self.req_hist {
+            if r < target {
+                target = r;
+            }
+        }
+        if target < self.gain {
+            self.gain = target;
+        } else {
+            self.gain = target + (self.gain - target) * self.release_coef;
+        }
+        delayed * self.gain
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,5 +669,80 @@ mod tests {
         let loud_in_db = lin_to_db(loud_amp / std::f32::consts::SQRT_2);
         let loud_out_db = rms_db(&loud_out[36_000..]);
         assert_near(loud_out_db - loud_in_db, 0.0, 0.4);
+    }
+    fn tone_rms_db(samples: &[f32], start: usize) -> f32 {
+        rms_db(&samples[start..])
+    }
+
+    #[test]
+    fn deesser_tames_sibilance_but_not_voice_band() {
+        let p = DeEsserParams { amount: 0.75, ..Default::default() };
+        let run = |freq: f32| -> f32 {
+            let mut d = DeEsser::new(p);
+            let amp = 0.5f32;
+            let mut input = Vec::new();
+            let mut output = Vec::new();
+            for i in 0..24_000 {
+                let x = amp * (std::f32::consts::TAU * freq * i as f32 / SR_F).sin();
+                input.push(x);
+                output.push(d.process(x));
+            }
+            tone_rms_db(&output, 9600) - tone_rms_db(&input, 9600)
+        };
+        let high_change = run(7000.0);
+        let low_change = run(1000.0);
+        assert!(high_change < -3.0, "7 kHz should be reduced, got {high_change:.2} dB");
+        assert!(low_change.abs() < 0.2, "1 kHz should be untouched, got {low_change:.2} dB");
+    }
+
+    #[test]
+    fn limiter_never_exceeds_ceiling_for_impulse_and_hot_sine() {
+        let ceiling = db_to_lin(POST_CEILING_DB);
+        let mut lim = Limiter::new(POST_CEILING_DB);
+        let mut out = Vec::new();
+        for _ in 0..240 {
+            out.push(lim.process(0.0));
+        }
+        out.push(lim.process(10.0));
+        for _ in 0..4800 {
+            out.push(lim.process(0.0));
+        }
+        for i in 0..24_000 {
+            out.push(lim.process(1.5 * (std::f32::consts::TAU * 1000.0 * i as f32 / SR_F).sin()));
+        }
+        for _ in 0..4800 {
+            out.push(lim.process(0.0));
+        }
+        let peak = out.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+        assert!(out.iter().all(|x| x.is_finite()));
+        assert!(peak <= ceiling + 1e-5, "peak {peak:.6} exceeded ceiling {ceiling:.6}");
+        assert!(peak > ceiling * 0.9, "limiter should actually engage, peak {peak:.6}");
+    }
+
+    #[test]
+    fn limiter_is_a_clean_delay_for_quiet_signals_and_releases() {
+        let mut lim = Limiter::new(POST_CEILING_DB);
+        let l = lim.latency_samples();
+        assert_eq!(l, 72);
+        let input: Vec<f32> = (0..2000)
+            .map(|i| 0.1 * (std::f32::consts::TAU * 440.0 * i as f32 / SR_F).sin())
+            .collect();
+        let out: Vec<f32> = input.iter().map(|&x| lim.process(x)).collect();
+        for i in l + 10..input.len() {
+            assert_near(out[i], input[i - l], 1e-6);
+        }
+        // slam it, then confirm release back to unity
+        for i in 0..4800 {
+            lim.process(2.0 * (std::f32::consts::TAU * 1000.0 * i as f32 / SR_F).sin());
+        }
+        for _ in 0..24_000 {
+            lim.process(0.0);
+        }
+        // account for the 72-sample latency: the quiet probe emerges after the delay
+        let mut after = 0.0;
+        for _ in 0..200 {
+            after = lim.process(0.05);
+        }
+        assert_near(after, 0.05, 0.01);
     }
 }

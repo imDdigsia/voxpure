@@ -1,0 +1,37 @@
+[package]
+name = "voxpure"
+version = "0.1.0"
+edition = "2021"
+description = "Real-time voice cleaner with an embedded DeepFilterNet 3 model"
+
+[lib]
+name = "voxpure"
+path = "src/lib.rs"
+
+[[bin]]
+name = "voxpure"
+path = "src/main.rs"
+
+[dependencies]
+cpal = "0.18.2"
+deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b", default-features = false, features = ["tract", "default-model"] }
+eframe = "0.38.1"
+hound = "3.5.1"
+ndarray = "0.15.6"
+rubato = "5.2.0"
+rtrb = "0.4.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

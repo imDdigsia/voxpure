@@ -15,6 +15,8 @@ pub struct Settings {
     pub monitor_device: Option<String>,
     pub monitor_enabled: bool,
     pub voice: VoiceParams,
+    /// Whether the first-open tour has been completed or skipped.
+    pub tour_seen: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +27,7 @@ impl Default for Settings {
             monitor_device: None,
             monitor_enabled: false,
             voice: VoiceParams::default(),
+            tour_seen: false,
         }
     }
 }
@@ -111,6 +114,7 @@ mod tests {
         s.output_device = Some("wasapi:out-2".into());
         s.monitor_device = Some("wasapi:mon-3".into());
         s.monitor_enabled = true;
+        s.tour_seen = true;
         s.voice = VoiceParams::from_preset(PresetId::WarmPodcast);
         s.voice.nr = 80.0;
         s.voice.warmth = 12.0;

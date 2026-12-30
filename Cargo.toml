@@ -15,7 +15,7 @@ path = "src/main.rs"
 [dependencies]
 cpal = "0.18.2"
 deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b", default-features = false, features = ["tract", "default-model"] }
-eframe = "0.38.1"
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
 hound = "3.5.1"
 ndarray = "0.15.6"
 rubato = "5.2.0"
@@ -32,7 +32,8 @@ opt-level = 2
 debug = false
 
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = "thin"
 codegen-units = 1
+panic = "abort"
 strip = true

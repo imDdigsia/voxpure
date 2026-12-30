@@ -97,6 +97,7 @@ pub struct VoxPureApp {
     notice_message: Option<String>,
     tab: UiTab,
     show_info: bool,
+    tour_step: Option<usize>,
 }
 
 impl VoxPureApp {
@@ -110,6 +111,7 @@ impl VoxPureApp {
             Ok(lists) => devices = lists,
             Err(e) => device_error = Some(e),
         }
+        let tour_step = if settings.tour_seen { None } else { Some(0) };
         let custom_base = settings.voice.preset;
         let preset_choice = if settings.voice == VoiceParams::from_preset(custom_base) {
             Some(custom_base)
@@ -132,6 +134,7 @@ impl VoxPureApp {
             notice_message: None,
             tab: UiTab::Tuning,
             show_info: false,
+            tour_step,
         };
         if app.device_error.is_none() {
             app.normalize_selected_devices();
@@ -388,6 +391,12 @@ impl VoxPureApp {
                         .size(12.0)
                         .color(COL_MUTED),
                 );
+                if ui
+                    .button(RichText::new("Replay first-open tour").size(12.0).color(COL_TEAL))
+                    .clicked()
+                {
+                    self.tour_step = Some(0);
+                }
             });
         }
     }
@@ -658,7 +667,7 @@ impl VoxPureApp {
             for id in PresetId::ALL {
                 let selected = self.preset_choice == Some(id);
                 let text = if selected {
-                    format!("✓ {}", id.name())
+                    format!("• {}", id.name())
                 } else {
                     id.name().to_string()
                 };
@@ -926,7 +935,11 @@ impl VoxPureApp {
                             egui::Button::new(
                                 RichText::new("Recalibrate Noise Floor").size(12.5),
                             )
-                            .fill(COL_TEAL_DARK)
+                            .fill(if can_recalibrate {
+                                COL_TEAL_DARK
+                            } else {
+                                COL_CARD
+                            })
                             .corner_radius(egui::CornerRadius::same(7)),
                         )
                         .on_hover_text(
@@ -1064,17 +1077,130 @@ impl VoxPureApp {
         }
     }
 
+    fn finish_tour(&mut self) {
+        self.settings.tour_seen = true;
+        self.dirty = true;
+        self.tour_step = None;
+        self.notice_message =
+            Some("Tour complete - press the microphone orb to start.".to_string());
+    }
+
+    fn tour_overlay(&mut self, ctx: &egui::Context) {
+        let Some(step) = self.tour_step else {
+            return;
+        };
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum TourAction {
+            None,
+            Skip,
+            Back,
+            Next,
+            Finish,
+        }
+        let mut action = TourAction::None;
+        let (title, body) = tour_content(step);
+        egui::Modal::new(egui::Id::unique("voxpure-first-open-tour")).show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.label(
+                RichText::new("FIRST-OPEN TOUR")
+                    .size(10.5)
+                    .strong()
+                    .color(COL_TEAL),
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new(title).size(19.0).strong().color(COL_TEXT));
+            ui.add_space(6.0);
+            ui.label(RichText::new(body).size(13.5).color(COL_MUTED));
+            ui.add_space(12.0);
+            ui.vertical_centered(|ui| {
+                ui.horizontal(|ui| {
+                    for i in 0..TOUR_STEP_COUNT {
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(10.0, 10.0),
+                            egui::Sense::hover(),
+                        );
+                        let col = if i == step {
+                            COL_TEAL
+                        } else if i < step {
+                            COL_PURPLE
+                        } else {
+                            COL_BORDER
+                        };
+                        ui.painter_at(rect).circle_filled(rect.center(), 4.0, col);
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Skip tour").size(12.5).color(COL_MUTED),
+                        )
+                        .fill(COL_CARD)
+                        .corner_radius(egui::CornerRadius::same(8)),
+                    )
+                    .clicked()
+                {
+                    action = TourAction::Skip;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let primary = if step + 1 >= TOUR_STEP_COUNT {
+                        "Start using VoxPure"
+                    } else {
+                        "Next"
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(primary).strong().color(COL_TEXT),
+                            )
+                            .fill(COL_TEAL_DARK)
+                            .corner_radius(egui::CornerRadius::same(8)),
+                        )
+                        .clicked()
+                    {
+                        action = if step + 1 >= TOUR_STEP_COUNT {
+                            TourAction::Finish
+                        } else {
+                            TourAction::Next
+                        };
+                    }
+                    if step > 0
+                        && ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Back").size(12.5).color(COL_MUTED),
+                                )
+                                .fill(COL_CARD)
+                                .corner_radius(egui::CornerRadius::same(8)),
+                            )
+                            .clicked()
+                    {
+                        action = TourAction::Back;
+                    }
+                });
+            });
+        });
+        match action {
+            TourAction::Skip | TourAction::Finish => self.finish_tour(),
+            TourAction::Next => self.tour_step = tour_next(step),
+            TourAction::Back => self.tour_step = Some(tour_prev(step)),
+            TourAction::None => {}
+        }
+    }
+
     fn footer_text(&self) -> (String, Color32) {
         let running = self.engine.is_some();
         if self.cable_output_selected() && running {
             (
-                "✓ Virtual microphone ready. VoxPure routing active. Ready for Discord, Zoom, OBS."
+                "• Virtual microphone ready. VoxPure routing active. Ready for Discord, Zoom, OBS."
                     .to_string(),
                 COL_GREEN,
             )
         } else if self.cable_output_selected() {
             (
-                "✓ Virtual microphone device selected - press the microphone to start."
+                "• Virtual microphone device selected - press the microphone to start."
                     .to_string(),
                 COL_GREEN,
             )
@@ -1151,6 +1277,8 @@ impl App for VoxPureApp {
                     });
             });
 
+        self.tour_overlay(ui.ctx());
+
         if start {
             self.start_engine();
         }
@@ -1195,6 +1323,45 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
+const TOUR_STEP_COUNT: usize = 5;
+
+fn tour_content(step: usize) -> (&'static str, &'static str) {
+    match step {
+        0 => (
+            "Welcome to VoxPure",
+            "VoxPure cleans your microphone voice in real time with the embedded DeepFilterNet 3 model - no downloads, no cloud, everything stays on this PC.",
+        ),
+        1 => (
+            "Press the microphone to start",
+            "Click the big microphone orb to start and stop. Stay quiet for about 1.5 seconds while VoxPure measures your room noise and calibrates itself to your mic.",
+        ),
+        2 => (
+            "Pick your devices",
+            "Choose your real microphone as the input. For a virtual microphone in Discord, Zoom or OBS, set the output to CABLE Input - or tap 'Use as virtual microphone' in the Audio Devices card to set everything up in one click.",
+        ),
+        3 => (
+            "Tune your voice",
+            "Pick a preset chip, then adjust Noise Reduction, Clarity, Warmth, Compression and Output Gain. Changes apply live while running. The Bypass card (left of the orb) lets you compare raw vs cleaned sound.",
+        ),
+        _ => (
+            "You're ready",
+            "Press the microphone, speak, and join your call. In Discord, Zoom or OBS select 'CABLE Output' (or Default) as your microphone. You can replay this tour anytime from the Settings button.",
+        ),
+    }
+}
+
+fn tour_next(step: usize) -> Option<usize> {
+    if step + 1 < TOUR_STEP_COUNT {
+        Some(step + 1)
+    } else {
+        None
+    }
+}
+
+fn tour_prev(step: usize) -> usize {
+    step.saturating_sub(1)
 }
 
 fn warmth_display(v: f32) -> String {
@@ -1574,5 +1741,21 @@ mod tests {
         );
         assert_eq!(lerp_color(COL_PURPLE, COL_TEAL, 1.0), COL_TEAL);
         assert_eq!(lerp_color(COL_PURPLE, COL_TEAL, 7.0), COL_TEAL);
+    }
+
+    #[test]
+    fn tour_navigation_clamps_at_both_ends() {
+        assert_eq!(TOUR_STEP_COUNT, 5);
+        assert_eq!(tour_next(0), Some(1));
+        assert_eq!(tour_next(3), Some(4));
+        assert_eq!(tour_next(4), None);
+        assert_eq!(tour_next(99), None);
+        assert_eq!(tour_prev(0), 0);
+        assert_eq!(tour_prev(1), 0);
+        assert_eq!(tour_prev(4), 3);
+        for step in 0..TOUR_STEP_COUNT {
+            let (title, body) = tour_content(step);
+            assert!(!title.is_empty() && !body.is_empty(), "step {step} has copy");
+        }
     }
 }

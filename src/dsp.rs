@@ -1,4 +1,5 @@
 //! Real-time-safe DSP building blocks and the voice post chain.
+use serde::{Deserialize, Serialize};
 
 pub const SR: usize = 48_000;
 pub const SR_F: f32 = 48_000.0;
@@ -523,6 +524,339 @@ impl Limiter {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PresetId {
+    NaturalClean,
+    ClearVoice,
+    LaptopMicRescue,
+    UsbHeadsetMic,
+    WarmPodcast,
+}
+
+impl Default for PresetId {
+    fn default() -> Self {
+        PresetId::ClearVoice
+    }
+}
+
+impl PresetId {
+    pub const ALL: [PresetId; 5] = [
+        PresetId::NaturalClean,
+        PresetId::ClearVoice,
+        PresetId::LaptopMicRescue,
+        PresetId::UsbHeadsetMic,
+        PresetId::WarmPodcast,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PresetId::NaturalClean => "Natural Clean",
+            PresetId::ClearVoice => "Clear Voice",
+            PresetId::LaptopMicRescue => "Laptop Mic Rescue",
+            PresetId::UsbHeadsetMic => "USB/Headset Mic",
+            PresetId::WarmPodcast => "Warm Podcast",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<PresetId> {
+        let key = s.trim().to_ascii_lowercase().replace(' ', "-").replace('_', "-");
+        match key.as_str() {
+            "natural-clean" | "natural" => Some(PresetId::NaturalClean),
+            "clear-voice" | "clear" => Some(PresetId::ClearVoice),
+            "laptop-mic-rescue" | "laptop" => Some(PresetId::LaptopMicRescue),
+            "usb/headset-mic" | "usb-headset-mic" | "usb-headset" => Some(PresetId::UsbHeadsetMic),
+            "warm-podcast" | "podcast" => Some(PresetId::WarmPodcast),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Preset {
+    pub id: PresetId,
+    pub hpf_hz: f32,
+    pub dehonk_db: f32,
+    pub clarity_db: f32,
+    pub air_db: f32,
+    pub warmth_db: f32,
+    pub deess: f32,
+    pub comp_threshold_db: f32,
+    pub comp_ratio: f32,
+    pub comp_makeup_db: f32,
+    pub expander_range_db: f32,
+    pub nr_default: f32,
+    pub compression_default: f32,
+}
+
+impl Preset {
+    pub fn for_id(id: PresetId) -> Self {
+        match id {
+            PresetId::NaturalClean => Preset {
+                id,
+                hpf_hz: 70.0,
+                dehonk_db: 0.0,
+                clarity_db: 0.0,
+                air_db: 0.0,
+                warmth_db: 0.0,
+                deess: 0.0,
+                comp_threshold_db: -20.0,
+                comp_ratio: 3.0,
+                comp_makeup_db: 0.0,
+                expander_range_db: 6.0,
+                nr_default: 50.0,
+                compression_default: 0.0,
+            },
+            PresetId::ClearVoice => Preset {
+                id,
+                hpf_hz: 90.0,
+                dehonk_db: 2.0,
+                clarity_db: 3.0,
+                air_db: 3.0,
+                warmth_db: 0.0,
+                deess: 50.0,
+                comp_threshold_db: -20.0,
+                comp_ratio: 3.0,
+                comp_makeup_db: 3.0,
+                expander_range_db: 12.0,
+                nr_default: 65.0,
+                compression_default: 100.0,
+            },
+            PresetId::LaptopMicRescue => Preset {
+                id,
+                hpf_hz: 100.0,
+                dehonk_db: 3.5,
+                clarity_db: 4.0,
+                air_db: 4.5,
+                warmth_db: -1.0,
+                deess: 65.0,
+                comp_threshold_db: -22.0,
+                comp_ratio: 3.5,
+                comp_makeup_db: 4.0,
+                expander_range_db: 15.0,
+                nr_default: 75.0,
+                compression_default: 100.0,
+            },
+            PresetId::UsbHeadsetMic => Preset {
+                id,
+                hpf_hz: 90.0,
+                dehonk_db: 2.5,
+                clarity_db: 2.5,
+                air_db: 2.5,
+                warmth_db: 0.0,
+                deess: 75.0,
+                comp_threshold_db: -20.0,
+                comp_ratio: 3.0,
+                comp_makeup_db: 3.0,
+                expander_range_db: 12.0,
+                nr_default: 65.0,
+                compression_default: 100.0,
+            },
+            PresetId::WarmPodcast => Preset {
+                id,
+                hpf_hz: 70.0,
+                dehonk_db: 1.0,
+                clarity_db: 2.0,
+                air_db: 2.0,
+                warmth_db: 2.5,
+                deess: 40.0,
+                comp_threshold_db: -20.0,
+                comp_ratio: 3.0,
+                comp_makeup_db: 3.0,
+                expander_range_db: 10.0,
+                nr_default: 55.0,
+                compression_default: 100.0,
+            },
+        }
+    }
+}
+
+fn sanitize_value(v: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v.clamp(lo, hi) } else { fallback }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceParams {
+    pub preset: PresetId,
+    /// Noise Reduction slider 0..100.
+    pub nr: f32,
+    /// Clarity slider 0..100 (scales both presence and air).
+    pub clarity: f32,
+    /// Warmth offset in tenths of a dB, -30..30.
+    pub warmth: f32,
+    /// Compression slider 0..100.
+    pub compression: f32,
+    /// Output gain in dB, -12..12.
+    pub output_gain_db: f32,
+}
+
+impl Default for VoiceParams {
+    fn default() -> Self {
+        Self::from_preset(PresetId::ClearVoice)
+    }
+}
+
+impl VoiceParams {
+    pub fn from_preset(id: PresetId) -> Self {
+        let p = Preset::for_id(id);
+        Self {
+            preset: id,
+            nr: p.nr_default,
+            clarity: 100.0,
+            warmth: 0.0,
+            compression: p.compression_default,
+            output_gain_db: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::from_preset(self.preset);
+    }
+
+    pub fn sanitize(&mut self) {
+        self.nr = sanitize_value(self.nr, 0.0, 100.0, 65.0);
+        self.clarity = sanitize_value(self.clarity, 0.0, 100.0, 100.0);
+        self.warmth = sanitize_value(self.warmth, -30.0, 30.0, 0.0);
+        self.compression = sanitize_value(self.compression, 0.0, 100.0, 100.0);
+        self.output_gain_db = sanitize_value(self.output_gain_db, -12.0, 12.0, 0.0);
+    }
+
+    pub fn is_custom(&self) -> bool {
+        *self != Self::from_preset(self.preset)
+    }
+}
+
+/// Noise Reduction slider (0..100) -> DeepFilterNet maximum attenuation in dB.
+/// 0 -> 8 dB, 50 -> 20 dB, 100 -> 100 (libDF treats >= 100 as unlimited).
+pub fn nr_to_atten_lim_db(nr: f32) -> f32 {
+    let n = nr.clamp(0.0, 100.0);
+    if n <= 50.0 {
+        8.0 + (n / 50.0) * 12.0
+    } else {
+        20.0 + ((n - 50.0) / 50.0) * 80.0
+    }
+}
+
+pub fn hp_filter_hz(voice: &VoiceParams) -> f32 {
+    Preset::for_id(voice.preset).hpf_hz
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChainParams {
+    pub dehonk_db: f32,
+    pub clarity_db: f32,
+    pub air_db: f32,
+    pub warmth_db: f32,
+    pub deess: DeEsserParams,
+    pub comp: CompParams,
+    pub expander: ExpanderParams,
+    pub output_gain_db: f32,
+}
+
+/// Derive all post-chain parameters from the preset, sliders and calibration.
+pub fn chain_params(voice: &VoiceParams, expander_threshold_db: f32) -> ChainParams {
+    let p = Preset::for_id(voice.preset);
+    let clarity_scale = (voice.clarity / 100.0).clamp(0.0, 1.0);
+    ChainParams {
+        dehonk_db: p.dehonk_db,
+        clarity_db: p.clarity_db * clarity_scale,
+        air_db: p.air_db * clarity_scale,
+        warmth_db: p.warmth_db + voice.warmth / 10.0,
+        deess: DeEsserParams { amount: (p.deess / 100.0).clamp(0.0, 1.0), ..Default::default() },
+        comp: CompParams {
+            threshold_db: p.comp_threshold_db,
+            ratio: p.comp_ratio,
+            knee_db: 4.0,
+            attack_ms: 10.0,
+            release_ms: 120.0,
+            makeup_db: p.comp_makeup_db,
+            amount: (voice.compression / 100.0).clamp(0.0, 1.0),
+        },
+        expander: ExpanderParams {
+            threshold_db: expander_threshold_db,
+            ratio: 2.0,
+            range_db: p.expander_range_db,
+            attack_ms: 5.0,
+            release_ms: 120.0,
+            hold_ms: 120.0,
+        },
+        output_gain_db: voice.output_gain_db,
+    }
+}
+
+/// Fixed-order stateful post chain:
+/// de-honk -> clarity -> air -> warmth -> de-esser -> compressor -> expander -> limiter -> output gain.
+#[derive(Clone, Debug)]
+pub struct PostChain {
+    params: ChainParams,
+    dehonk: Biquad,
+    clarity: Biquad,
+    air: Biquad,
+    warmth: Biquad,
+    deesser: DeEsser,
+    compressor: Compressor,
+    expander: Expander,
+    limiter: Limiter,
+    output_gain: GainRamp,
+}
+
+impl PostChain {
+    pub fn new(params: ChainParams) -> Self {
+        let output_gain = GainRamp::new(params.output_gain_db);
+        let mut c = Self {
+            dehonk: Biquad::new(BiquadCoeffs::identity()),
+            clarity: Biquad::new(BiquadCoeffs::identity()),
+            air: Biquad::new(BiquadCoeffs::identity()),
+            warmth: Biquad::new(BiquadCoeffs::identity()),
+            deesser: DeEsser::new(params.deess),
+            compressor: Compressor::new(params.comp),
+            expander: Expander::new(params.expander),
+            limiter: Limiter::new(POST_CEILING_DB),
+            output_gain,
+            params: params.clone(),
+        };
+        c.apply_params();
+        c
+    }
+
+    pub fn set_params(&mut self, params: ChainParams) {
+        if params == self.params {
+            return;
+        }
+        let gain_changed = (params.output_gain_db - self.params.output_gain_db).abs() > 1e-6;
+        let new_gain_db = params.output_gain_db;
+        self.params = params;
+        self.apply_params();
+        if gain_changed {
+            self.output_gain.set_target_db(new_gain_db, 20.0);
+        }
+    }
+
+    fn apply_params(&mut self) {
+        let p = self.params.clone();
+        self.dehonk.set_coeffs(BiquadCoeffs::peaking(300.0, 1.0, -p.dehonk_db));
+        self.clarity.set_coeffs(BiquadCoeffs::peaking(3200.0, 1.1, p.clarity_db));
+        self.air.set_coeffs(BiquadCoeffs::high_shelf(9000.0, p.air_db));
+        self.warmth.set_coeffs(BiquadCoeffs::low_shelf(180.0, p.warmth_db));
+        self.deesser.set_params(p.deess);
+        self.compressor.set_params(p.comp);
+        self.expander.set_params(p.expander);
+    }
+
+    #[inline]
+    pub fn process(&mut self, x: f32) -> f32 {
+        let x = self.dehonk.process(x);
+        let x = self.clarity.process(x);
+        let x = self.air.process(x);
+        let x = self.warmth.process(x);
+        let x = self.deesser.process(x);
+        let x = self.compressor.process(x);
+        let x = self.expander.process(x);
+        let x = self.limiter.process(x);
+        self.output_gain.process(x)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,5 +1078,109 @@ mod tests {
             after = lim.process(0.05);
         }
         assert_near(after, 0.05, 0.01);
+    }
+    #[test]
+    fn nr_mapping_is_piecewise_and_monotonic() {
+        assert_near(nr_to_atten_lim_db(0.0), 8.0, 0.01);
+        assert_near(nr_to_atten_lim_db(50.0), 20.0, 0.01);
+        assert_near(nr_to_atten_lim_db(100.0), 100.0, 0.01);
+        assert_near(nr_to_atten_lim_db(25.0), 14.0, 0.01);
+        assert_near(nr_to_atten_lim_db(75.0), 60.0, 0.01);
+        let mut prev = 0.0;
+        for i in 0..=100 {
+            let v = nr_to_atten_lim_db(i as f32);
+            assert!(v > prev);
+            prev = v;
+        }
+    }
+
+    #[test]
+    fn preset_defaults_and_custom_reset() {
+        let v = VoiceParams::from_preset(PresetId::ClearVoice);
+        assert!(!v.is_custom());
+        assert_eq!(v.nr, 65.0);
+        assert_eq!(v.compression, 100.0);
+        assert_eq!(v.clarity, 100.0);
+        let mut c = v.clone();
+        c.nr = 90.0;
+        assert!(c.is_custom());
+        c.reset();
+        assert_eq!(c, v);
+        let natural = VoiceParams::from_preset(PresetId::NaturalClean);
+        assert_eq!(natural.compression, 0.0);
+        assert_eq!(natural.preset, PresetId::NaturalClean);
+    }
+
+    #[test]
+    fn preset_names_parse_case_insensitively() {
+        for id in PresetId::ALL {
+            assert_eq!(PresetId::from_name(id.name()), Some(id));
+            assert_eq!(PresetId::from_name(&id.name().to_lowercase()), Some(id));
+        }
+        assert_eq!(PresetId::from_name("laptop-mic-rescue"), Some(PresetId::LaptopMicRescue));
+        assert_eq!(PresetId::from_name("nonsense"), None);
+        assert_eq!(PresetId::from_name("Clear Voice"), Some(PresetId::ClearVoice));
+    }
+
+    #[test]
+    fn chain_params_follow_slider_semantics() {
+        let base = VoiceParams::from_preset(PresetId::ClearVoice);
+        let p = chain_params(&base, -55.0);
+        assert_near(p.dehonk_db, 2.0, 1e-6);
+        assert_near(p.clarity_db, 3.0, 1e-6);
+        assert_near(p.air_db, 3.0, 1e-6);
+        assert_near(p.warmth_db, 0.0, 1e-6);
+        assert_near(p.deess.amount, 0.5, 1e-6);
+        assert_near(p.comp.amount, 1.0, 1e-6);
+        assert_near(p.expander.threshold_db, -55.0, 1e-6);
+        assert_near(p.expander.range_db, 12.0, 1e-6);
+
+        let mut half = base.clone();
+        half.clarity = 50.0;
+        let hp = chain_params(&half, -50.0);
+        assert_near(hp.clarity_db, 1.5, 1e-6);
+        assert_near(hp.air_db, 1.5, 1e-6);
+        assert_near(hp.expander.threshold_db, -50.0, 1e-6);
+
+        let mut warm = VoiceParams::from_preset(PresetId::WarmPodcast);
+        warm.warmth = 10.0; // +1.0 dB on top of preset +2.5 dB
+        let wp = chain_params(&warm, -55.0);
+        assert_near(wp.warmth_db, 3.5, 1e-5);
+
+        let mut dry = base;
+        dry.compression = 0.0;
+        assert_near(chain_params(&dry, -55.0).comp.amount, 0.0, 1e-6);
+        assert_near(hp_filter_hz(&dry), 90.0, 1e-6);
+    }
+
+    #[test]
+    fn post_chain_limits_full_scale_sine_and_stays_finite() {
+        let params = chain_params(&VoiceParams::from_preset(PresetId::ClearVoice), -55.0);
+        let mut chain = PostChain::new(params);
+        let ceiling = db_to_lin(POST_CEILING_DB);
+        let mut out = Vec::with_capacity(33_600);
+        for _ in 0..4800 {
+            out.push(chain.process(0.0));
+        }
+        // Short hot transient: the 10 ms compressor attack cannot pre-empt it,
+        // so the look-ahead limiter must be the stage that bounds this peak.
+        for i in 0..240 {
+            let x = 3.0 * (std::f32::consts::TAU * 1000.0 * i as f32 / SR_F).sin();
+            out.push(chain.process(x));
+        }
+        for _ in 0..4800 {
+            out.push(chain.process(0.0));
+        }
+        for i in 0..24_000 {
+            let x = 1.5 * (std::f32::consts::TAU * 1000.0 * i as f32 / SR_F).sin();
+            out.push(chain.process(x));
+        }
+        for _ in 0..4800 {
+            out.push(chain.process(0.0));
+        }
+        let peak = out.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+        assert!(out.iter().all(|x| x.is_finite()));
+        assert!(peak <= ceiling + 1e-4, "peak {peak:.6} > ceiling {ceiling:.6}");
+        assert!(peak > ceiling * 0.8, "limiter should engage, peak {peak:.6}");
     }
 }

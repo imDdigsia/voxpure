@@ -143,3 +143,13 @@ tests\              end-to-end integration tests
 - No live device switching while running; stop, change device, start again.
 - Automatic calibration is skipped for offline `--render` and `--selftest`, which use the fallback calibration.
 - VB-Audio Virtual Cable is a separate third-party product and must be installed by the user.
+
+## License
+
+VoxPure is released under the MIT License (see `LICENSE`).
+
+### Acknowledgements
+
+VoxPure embeds the **DeepFilterNet 3** model and uses the `libDF` inference code from [Rikorose/DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) by Hendrik Schröter and contributors, under that project's MIT / Apache-2.0 license terms (see the `LICENSE` file for the full notices). The model runs locally via pure-Rust `tract` inference; no model files are downloaded at runtime.
+
+VB-Audio Virtual Cable is a separate product by VB-Audio Software; it is not bundled with VoxPure. VoxPure is not affiliated with VB-Audio.

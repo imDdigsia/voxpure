@@ -144,6 +144,17 @@ tests\              end-to-end integration tests
 - Automatic calibration is skipped for offline `--render` and `--selftest`, which use the fallback calibration.
 - VB-Audio Virtual Cable is a separate third-party product and must be installed by the user.
 
+## Samples
+
+Short before/after demos (synthetic speech-like signal with fan noise and hum, 8 s, 48 kHz mono):
+
+- [Input (noisy)](samples/input_noisy.wav)
+- [Output - Clear Voice](samples/output_clear_voice.wav)
+- [Output - Laptop Mic Rescue](samples/output_laptop_mic_rescue.wav)
+- [A/B stereo (left = input, right = output)](samples/ab_stereo_left-input_right-output.wav)
+
+Play the A/B file with headphones and compare left vs right, or play input then output back to back. The voice in these samples is a generated test signal, not a recording of a person.
+
 ## License
 
 VoxPure is released under the MIT License (see `LICENSE`).

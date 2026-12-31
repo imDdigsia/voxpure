@@ -1,6 +1,25 @@
+<div align="center">
+
 # VoxPure
 
+**Real-time microphone cleanup for Windows — one portable exe, embedded DeepFilterNet 3, no cloud.**
+
+[![CI](https://github.com/imDdigsia/voxpure/actions/workflows/ci.yml/badge.svg)](https://github.com/imDdigsia/voxpure/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/imDdigsia/voxpure)](https://github.com/imDdigsia/voxpure/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/imDdigsia/voxpure)](LICENSE)
+![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-2dd4bf)
+
+[English](README.md) | [فارسی](README.fa.md)
+
+</div>
+
 VoxPure turns a noisy microphone into clean voice audio in real time on Windows. It is a single portable `voxpure.exe` with the **DeepFilterNet 3** neural denoiser embedded inside the executable: no model downloads, no Python, no ONNX Runtime, no cloud service.
+
+## Screenshots
+
+![Voice tuning](docs/screenshots/tuning.png)
+
+Click the microphone orb to start or stop cleanup. The Tuning tab holds presets and sliders; the Simple tab keeps just the essentials.
 
 ## Features
 
